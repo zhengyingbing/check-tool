@@ -1,0 +1,173 @@
+body {
+  font-family: 'Microsoft YaHei', sans-serif;
+  background-color: #f5f5f5;
+}
+
+.navbar-brand {
+  font-weight: bold;
+}
+
+.card {
+  width: 100%;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+}
+
+.card-body {
+  padding: 10px;
+}
+
+.form-label {
+  font-weight: 500;
+}
+
+/* 进度跟踪器样式 */
+.progress-tracker {
+  display: flex;
+  align-items: center;
+  margin: 20px 0;
+}
+
+.progress-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  flex: 1;
+}
+
+.step-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background-color: #e9ecef;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: bold;
+  color: #6c757d;
+  margin-bottom: 8px;
+}
+
+.step-label {
+  font-size: 0.85rem;
+  font-weight: 500;
+  margin-bottom: 2px;
+}
+
+.step-status {
+  font-size: 0.65rem;
+  color: #6c757d;
+}
+
+.progress-connector {
+  flex: 1;
+  height: 2px;
+  background-color: #e9ecef;
+  margin: 0 10px;
+  margin-bottom: 30px;
+}
+
+/* 进度状态样式 */
+.progress-step.waiting .step-icon {
+  background-color: #e9ecef;
+  color: #6c757d;
+}
+
+.progress-step.in-progress .step-icon {
+  background-color: #cfe2ff;
+  color: #0d6efd;
+}
+
+.progress-step.completed .step-icon {
+  background-color: #d1e7dd;
+  color: #198754;
+}
+
+.progress-step.error .step-icon {
+  background-color: #f8d7da;
+  color: #dc3545;
+}
+
+/* 日志容器样式 */
+.log-container {
+  border: 1px solid #dee2e6;
+  border-radius: 4px;
+  background-color: #eeeeee;
+  padding: 10px;
+  height: calc(100vh - 450px);
+  min-height: 200px;
+  overflow-y: auto;
+}
+
+.log-content {
+  font-family: 'Consolas', monospace;
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+}
+
+.log-entry {
+  margin-bottom: 4px;
+  padding: 2px 0;
+}
+
+.log-entry.info {
+  color: #0d6efd;
+}
+
+.log-entry.success {
+  color: #198754;
+}
+
+.log-entry.warning {
+  color: #ffc107;
+}
+
+.log-entry.error {
+  color: #dc3545;
+}
+
+.log-action-btn,
+.copy-log-btn {
+  font-size: 0.9rem;
+  color: #0d6efd;
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.log-action-btn:hover,
+.copy-log-btn:hover {
+  text-decoration: underline;
+  color: #0a58ca;
+}
+
+.log-action-btn:active,
+.copy-log-btn:active {
+  color: #0a53be;
+}
+
+/* 响应式调整 */
+@media (max-width: 768px) {
+  .progress-tracker {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  
+  .progress-step {
+    flex-direction: row;
+    width: 100%;
+    margin-bottom: 10px;
+  }
+  
+  .step-icon {
+    margin-right: 10px;
+    margin-bottom: 0;
+  }
+  
+  .progress-connector {
+    width: 2px;
+    height: 20px;
+    margin: 5px 0 5px 20px;
+  }
+}
