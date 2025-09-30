@@ -6,7 +6,9 @@ body {
 .navbar-brand {
   font-weight: bold;
 }
-
+.form-control {
+  font-size: 0.8rem;
+}
 .card {
   width: 100%;
   border-radius: 8px;
@@ -69,23 +71,27 @@ body {
 }
 
 /* 进度状态样式 */
-.progress-step.waiting .step-icon {
+.progress-step.waiting.step-icon {
   background-color: #e9ecef;
+  font-size: 0.65rem;
   color: #6c757d;
 }
 
-.progress-step.in-progress .step-icon {
+.progress-step.in-progress.step-icon {
   background-color: #cfe2ff;
+  font-size: 0.65rem;
   color: #0d6efd;
 }
 
-.progress-step.completed .step-icon {
+.progress-step.completed.step-icon {
   background-color: #d1e7dd;
+  font-size: 0.65rem;
   color: #198754;
 }
 
-.progress-step.error .step-icon {
+.progress-step.error.step-icon {
   background-color: #f8d7da;
+  font-size: 0.65rem;
   color: #dc3545;
 }
 
@@ -102,7 +108,7 @@ body {
 
 .log-content {
   font-family: 'Consolas', monospace;
-  font-size: 0.9rem;
+  font-size: 0.8rem;
   white-space: pre-wrap;
 }
 
@@ -145,6 +151,11 @@ body {
 .log-action-btn:active,
 .copy-log-btn:active {
   color: #0a53be;
+}
+
+/* 只为非第一个 li 添加上间距 */
+.li:not(:first-child) {
+    margin-top: 15px;
 }
 
 /* 响应式调整 */

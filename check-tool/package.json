@@ -16,5 +16,25 @@
   "dependencies": {
     "bootstrap": "^5.3.2",
     "electron-log": "^5.0.1"
+  },
+  "build": {
+    "appId": "com.apk-privacy-detector.app",
+    "productName": "APK隐私检测工具",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "node_modules/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "zip"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true
+    }
   }
 }

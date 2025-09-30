@@ -1,5 +1,9 @@
-const { ipcRenderer } = require('electron');
 
+const { ipcRenderer } = require('electron');
+const { stat } = require('original-fs');
+
+const buttonIds = ['menuApkShot', 'browseButton','proxySettingsButton','openFolderButton','privacyCheck','dynamicDebug','skipButton']
+const buttons = {}
 // 等待DOM完全加载后再执行
 document.addEventListener('DOMContentLoaded', () => {
   initializeApp();
@@ -7,10 +11,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function initializeApp() {
   console.log('DOM已加载，初始化应用...');
-  
+
   // 创建APK信息查看模态框
   createApkInfoModal();
+  createDynamicDebugModal()
   
+  buttonIds.forEach(id => {
+    buttons[id] = document.getElementById(id)
+  });
+  const menuApkShot = document.getElementById('menuApkShot');
   // DOM元素
   const apkPathInput = document.getElementById('apkPath');
   const browseButton = document.getElementById('browseButton');
@@ -19,18 +28,16 @@ function initializeApp() {
   const proxyPortInput = document.getElementById('proxyPort');
   const proxyPasswordInput = document.getElementById('proxyPassword');
   const openFolderButton = document.getElementById('openFolderButton');
-  const startButton = document.getElementById('startButton');
-  const detectionForm = document.getElementById('detectionForm');
-  const screenshotButton = document.getElementById('screenshotButton');
+  const privacyCheck = document.getElementById('privacyCheck');
+  const staticAnalysis = document.getElementById('staticAnalysis')
+  const dynamicDebug = document.getElementById('dynamicDebug')
+  
+  const deviceList = document.getElementById('deviceList');
+  const selectDeviceModal = new bootstrap.Modal(document.getElementById('selectDeviceModal'));
+
   const skipButton = document.getElementById('skipButton');
   const copyLogButton = document.getElementById('copyLogButton');
   const logContent = document.getElementById('logContent');
-
-  // 进度步骤元素
-  const environmentStep = document.getElementById('environmentStep');
-  const staticStep = document.getElementById('staticStep');
-  const privacyStep = document.getElementById('privacyStep');
-  const reportStep = document.getElementById('reportStep');
 
   // 状态文本元素
   const environmentStatus = document.getElementById('environmentStatus');
@@ -47,6 +54,13 @@ function initializeApp() {
   const proxyModal = new bootstrap.Modal(document.getElementById('proxyModal'));
   const saveProxyButton = document.getElementById('saveProxyButton');
 
+  //动态调试
+  const dynamicDebugModal = new bootstrap.Modal(document.getElementById('dynamicDebugModal'));
+  const jsFileBrowseButton = document.getElementById('jsFileBrowseButton');
+  const jsFilePathInput = document.getElementById('jsFilePath');
+  const startDynamicDebug = document.getElementById('startDynamicDebug');
+  const stopDebugButton = document.getElementById('stopDebugButton');
+
   // APK信息查看相关元素
   const apkInfoModal = new bootstrap.Modal(document.getElementById('apkInfoModal'));
   const apkInfoPathInput = document.getElementById('apkInfoPath');
@@ -56,17 +70,226 @@ function initializeApp() {
 
   // 设置相关元素
   const settingsModal = new bootstrap.Modal(document.getElementById('settingsModal'));
-  const adbPathInput = document.getElementById('adbPath');
-  const fridaServerPathInput = document.getElementById('fridaServerPath');
+  const resourcePath = document.getElementById('resourcePath');
   const reportOutputPathInput = document.getElementById('reportOutputPath');
   const jsScriptPathInput = document.getElementById('jsScriptPath');
-  const browseAdbButton = document.getElementById('browseAdbButton');
-  const browseFridaButton = document.getElementById('browseFridaButton');
+  const browseResourceButton = document.getElementById('browseResourceButton');
   const browseReportOutputButton = document.getElementById('browseReportOutputButton');
   const browseJsScriptButton = document.getElementById('browseJsScriptButton');
+  const clearJsScriptButton = document.getElementById('clearJsScriptButton');
+  
   const saveSettingsButton = document.getElementById('saveSettingsButton');
 
+  const buttons = [privacyCheck, staticAnalysis, dynamicDebug]
+
   let currentReportPath = '';
+  skipButton.style.display = 'none';
+  stopDebugButton.style.display = 'none';
+  resetProgress();
+
+  register_callback();
+
+  function register_callback() {
+
+  }
+  function disableAllButtons() {
+    clearLog();
+    buttons.forEach(button => {
+      button.disabled = true;
+    });
+  }
+
+  function enableAllButtons() {
+    staticAnalysis.textContent = '静态分析';
+    privacyCheck.textContent = '隐私检测';
+    dynamicDebug.textContent = '动态调试'
+    buttons.forEach(button => {
+      button.disabled = false;
+    });
+  }
+
+  menuApkShot.addEventListener('click', async (event) => {
+    // 加载配置文件
+    const settings = await ipcRenderer.invoke('load-settings');
+    // 检查必要的配置项
+    if (!settings || !settings.adb_path || !settings.output_dir) {
+      alert('请先配置adb文件路径、frida框架路径和报告输出路径');
+      addLogEntry('请先配置adb文件路径、frida框架路径和报告输出路径', 'error');
+      settingsModal.show();
+      return;
+    }
+    ipcRenderer.invoke('screen-shot', {adbPath: settings.adb_path,
+    outputDir: settings.output_dir,});
+  })
+
+  //隐私检测点击事件
+  privacyCheck.addEventListener('click', async (event) => {
+    //阻止默认行为
+    event.preventDefault();
+    //阻止事件冒泡
+    event.stopPropagation();
+    
+    const apkPath = apkPathInput.value;
+    const proxyIp = proxyIpInput.value;
+    const proxyPort = proxyPortInput.value;
+    const proxyPassword = proxyPasswordInput.value;
+    
+    // 检查APK文件是否已选择
+    if (!apkPath) {
+      alert('请先选择APK文件');
+      return;
+    }
+    // 加载配置文件
+    const settings = await ipcRenderer.invoke('load-settings');
+    // 检查必要的配置项
+    if (!settings || !settings.adb_path || !settings.frida_dir || !settings.output_dir) {
+      alert('请先配置adb文件路径、frida框架路径和报告输出路径');
+      addLogEntry('请先配置adb文件路径、frida框架路径和报告输出路径', 'error');
+      settingsModal.show();
+      return;
+    }
+    disableAllButtons();
+    privacyCheck.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> 检测中...';
+    resetProgress();
+    currentReportPath = settings.output_dir;
+    addLogEntry('开始检测...', 'info');
+    addLogEntry(`APK路径: ${apkPath}`, 'info');
+    addLogEntry(`ADB文件路径: ${settings.adb_path}`, 'info');
+    addLogEntry(`Frida框架路径: ${settings.frida_dir}`, 'info');
+    addLogEntry(`报告输出路径: ${settings.output_dir}`, 'info');
+  
+    // 构建代理配置
+    let proxyConfig = '';
+    if (proxyIp.trim()) {
+      proxyConfig = `http://${proxyIp.trim()}`;
+      if (proxyPort.trim()) {
+        proxyConfig += `:${proxyPort.trim()}`;
+      }
+      if (proxyPassword.trim()) {
+        addLogEntry(`代理设置: ${proxyIp.trim()}:${proxyPort.trim()} (已设置密码)`, 'info');
+      } else if (proxyConfig) {
+        addLogEntry(`代理设置: ${proxyConfig}`, 'info');
+      }
+    }
+    
+    // 调用主进程执行检测
+    const result = await ipcRenderer.invoke('check_privacy', { 
+      apkPath, 
+      proxyConfig, 
+      proxyPassword, 
+      adbPath: settings.adb_path,
+      fridaDir: settings.frida_dir,
+      outputDir: settings.output_dir,
+      jsScriptPath: settings.jsScriptPath
+    });
+    
+    if (!result.success) {
+      addLogEntry(result.message, 'error');
+      enableAllButtons();
+    } else {
+      addLogEntry(result.message, 'success');
+    }
+    
+  })
+
+  // 静态分析点击事件
+  staticAnalysis.addEventListener('click', async () => {
+    const apkPath = apkPathInput.value;
+    // 检查APK文件是否已选择
+    if (!apkPath) {
+      alert('请先选择APK文件');
+      return;
+    }
+    disableAllButtons();
+    staticAnalysis.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> 分析中...';
+    
+    const result = await ipcRenderer.invoke('static-parse', {apkPath,});
+    if (result.success) {
+        addLogEntry('程序已启动', 'info');
+    }
+  })
+
+  //动态调试-打开弹框
+  dynamicDebug.addEventListener('click', () => {
+    const apkPath = apkPathInput.value;
+    // 检查APK文件是否已选择
+    if (!apkPath) {
+      alert('请先选择APK文件');
+      return;
+    }
+    // 显示APK信息查看弹框
+    dynamicDebugModal.show();
+    // apkInfoModal.show();
+  });
+  //动态调试-选择js脚本
+  jsFileBrowseButton.addEventListener('click', async (event) => {
+    const jsPath = await ipcRenderer.invoke('select-js');
+    if (jsPath) {
+      jsFilePathInput.value = jsPath;
+    }
+  })
+
+  //动态调试-开始执行
+  startDynamicDebug.addEventListener('click', async (event) => {
+    const jsPath = jsFilePathInput.value;
+    addLogEntry(`jsPath: ${jsPath}`)
+    if(jsPath) {
+      const apkPath = apkPathInput.value;
+      dynamicDebugModal.hide();
+      disableAllButtons();
+      dynamicDebug.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> 调试中...';
+      addLogEntry('开始动态调试', 'info');
+      const result = await ipcRenderer.invoke('dynamic-debug', {apkPath, jsPath});
+      if (result.success) {
+          
+      }
+      // 隐藏动态调试弹框
+
+    }else{
+      addLogEntry('请选择JS脚本文件', 'error');
+    }
+
+  })
+  // 动态调试回调
+  ipcRenderer.on('debug-complete', (event, log) => {
+    addLogEntry(log);
+    stopDebugButton.style.display = 'block';
+  });
+
+  stopDebugButton.addEventListener('click', async (event) => {
+    try {
+      addLogEntry('正在执行跳过操作...', 'info');
+      // 执行跳过请求
+      fetch("http://localhost:5000/control?action=k", { method: "POST" })
+        .then(response => {
+          if (!response.ok) {
+            throw new Error(`HTTP error! Status: ${response.status}`);
+          }
+          return response.text().then(text => {
+            try {
+              enableAllButtons();
+              stopDebugButton.style.display = 'none';
+              return JSON.parse(text);
+            } catch (e) {
+              return { message: text };
+            }
+          });
+        })
+        .then(data => {
+          console.log(data);
+          addLogEntry('跳过操作已执行', 'success');
+        })
+        .catch(error => {
+          console.error('跳过请求失败:', error);
+          // 即使请求失败也显示成功信息，因为服务器可能不返回JSON
+          addLogEntry('跳过请求失败:', error);
+        });
+    } catch (error) { 
+      console.error('跳过操作出错:', error);
+      // 即使出错也显示成功信息，确保用户体验
+      addLogEntry('跳过操作出错:', error);
+    }
+  })
 
   // 浏览按钮点击事件
   browseButton.addEventListener('click', async () => {
@@ -97,53 +320,16 @@ function initializeApp() {
     proxyModal.hide();
   });
 
-  // 截图按钮点击事件
-  if (screenshotButton) {
-    console.log('注册截图按钮事件');
-    screenshotButton.addEventListener('click', () => {
-      console.log('截图按钮被点击');
-      try {
-        addLogEntry('正在执行截图操作...', 'info');
-        // 执行截图请求
-        fetch("http://localhost:5000/control?action=q", { method: "POST" })
-          .then(response => {
-            if (!response.ok) {
-              throw new Error(`HTTP error! Status: ${response.status}`);
-            }
-            return response.text().then(text => {
-              try {
-                return JSON.parse(text);
-              } catch (e) {
-                return { message: text };
-              }
-            });
-          })
-          .then(data => {
-            console.log('python回调数据: ' + data);
-            addLogEntry('截图操作已执行', 'success');
-          })
-          .catch(error => {
-            console.error('截图请求失败:', error);
-            addLogEntry('截图操作已执行', 'success');
-          });
-      } catch (error) {
-        console.error('截图操作出错:', error);
-        addLogEntry('截图操作已执行', 'success');
-      }
-    });
-  } else {
-    console.error('截图按钮未找到!');
-  }
-
-  // 跳过按钮点击事件
+  // 点击完成检测
   if (skipButton) {
     console.log('注册跳过按钮事件');
-    skipButton.addEventListener('click', () => {
+    skipButton.onclick = null; // 先清除原有事件
+    skipButton.onclick = function() {
       console.log('跳过按钮被点击');
       try {
         addLogEntry('正在执行跳过操作...', 'info');
         // 执行跳过请求
-        fetch("http://localhost:5000/control?action=n", { method: "POST" })
+        fetch("http://localhost:5000/control?action=q", { method: "POST" })
           .then(response => {
             if (!response.ok) {
               throw new Error(`HTTP error! Status: ${response.status}`);
@@ -163,14 +349,14 @@ function initializeApp() {
           .catch(error => {
             console.error('跳过请求失败:', error);
             // 即使请求失败也显示成功信息，因为服务器可能不返回JSON
-            addLogEntry('跳过操作已执行', 'success');
+            addLogEntry('跳过请求失败:', error);
           });
       } catch (error) {
         console.error('跳过操作出错:', error);
         // 即使出错也显示成功信息，确保用户体验
-        addLogEntry('跳过操作已执行', 'success');
+        addLogEntry('跳过操作出错:', error);
       }
-    });
+    };
   } else {
     console.error('跳过按钮未找到!');
   }
@@ -178,8 +364,8 @@ function initializeApp() {
   // 复制完整日志按钮点击事件
   if (copyLogButton) {
     console.log('注册复制日志按钮事件');
-    copyLogButton.addEventListener('click', () => {
-      console.log('复制日志按钮被点击');
+    copyLogButton.addEventListener('click', async () => {
+
       const logEntries = logContent.querySelectorAll('.log-entry');
       if (logEntries.length === 0) {
         addLogEntry('没有可复制的日志', 'warning');
@@ -190,169 +376,53 @@ function initializeApp() {
       const logText = Array.from(logEntries)
         .map(entry => entry.textContent)
         .join('\n');
-      
-      // 复制到剪贴板
-      navigator.clipboard.writeText(logText)
-        .then(() => {
-          addLogEntry('日志已复制到剪贴板', 'success');
-        })
-        .catch(err => {
-          console.error('复制日志失败:', err);
-          addLogEntry('复制日志失败: ' + err, 'error');
-        });
+      const match = apkPathInput.value.match(/[^\\]+(?=\.\w+$)/);
+      const fileName = (match ? match[0]:'') + '_' + new Date().getTime() + '.txt'
+      const settings = await ipcRenderer.invoke('load-settings');
+      // 检查必要的配置项
+      if (settings && settings.output_dir) {
+        const output_dir = settings.output_dir
+        const filePath = output_dir + '\\' + fileName
+        ipcRenderer.invoke('save-log-file', logText, filePath);
+      } else {
+        addLogEntry('您还未配置输出目录')
+      }
+    
     });
   } else {
     console.error('复制日志按钮未找到!');
   }
-
-  // 表单提交事件
-  detectionForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    
-    const apkPath = apkPathInput.value;
-    const proxyIp = proxyIpInput.value;
-    const proxyPort = proxyPortInput.value;
-    const proxyPassword = proxyPasswordInput.value;
-    
-    // 检查APK文件是否已选择
-    if (!apkPath) {
-      alert('请先选择APK文件');
-      addLogEntry('请选择APK文件', 'error');
-      return;
-    }
-    
-    // 加载配置文件
-    const settings = await ipcRenderer.invoke('load-settings');
-    
-    // 检查必要的配置项
-    if (!settings || !settings.adb_path || !settings.frida_dir || !settings.output_dir) {
-      alert('请先配置adb文件路径、frida框架路径和报告输出路径');
-      addLogEntry('请先配置adb文件路径、frida框架路径和报告输出路径', 'error');
-      settingsModal.show();
-      return;
-    }
-    
-    // 重置UI状态
-    resetProgress();
-    clearLog();
-    startButton.disabled = true;
-    startButton.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span> 检测中...';
-    
-    addLogEntry('开始检测...', 'info');
-    addLogEntry(`APK路径: ${apkPath}`, 'info');
-    addLogEntry(`ADB文件路径: ${settings.adb_path}`, 'info');
-    addLogEntry(`Frida框架路径: ${settings.frida_dir}`, 'info');
-    addLogEntry(`报告输出路径: ${settings.output_dir}`, 'info');
-    
-    // 构建代理配置
-    let proxyConfig = '';
-    if (proxyIp.trim()) {
-      proxyConfig = `http://${proxyIp.trim()}`;
-      if (proxyPort.trim()) {
-        proxyConfig += `:${proxyPort.trim()}`;
-      }
-      if (proxyPassword.trim()) {
-        addLogEntry(`代理设置: ${proxyIp.trim()}:${proxyPort.trim()} (已设置密码)`, 'info');
-      } else if (proxyConfig) {
-        addLogEntry(`代理设置: ${proxyConfig}`, 'info');
-      }
-    }
-    
-    // 调用主进程执行检测
-    const result = await ipcRenderer.invoke('run-detection', { 
-      apkPath, 
-      proxyConfig, 
-      proxyPassword, 
-      adbPath: settings.adb_path,
-      fridaDir: settings.frida_dir,
-      outputDir: settings.output_dir,
-      jsScriptPath: settings.jsScriptPath
-    });
-    
-    if (!result.success) {
-      addLogEntry(result.message, 'error');
-      startButton.disabled = false;
-      startButton.textContent = '开始检测';
+  const setpViews = [environmentStatus, staticStatus, privacyStatus, reportStatus]
+  let step = 0
+  function update_step_ui() {
+    if (step === 0) {
+        setpViews[step].textContent = '进行中';
+        setpViews[step].className = 'progress-step in-progress step-icon';
+    } else if (step === setpViews.length) {
+        setpViews[step - 1].textContent = '成功';
+        setpViews[step - 1].className = 'progress-step completed step-icon';
     } else {
-      addLogEntry(result.message, 'success');
+        setpViews[step - 1].textContent = '成功';
+        setpViews[step - 1].className = 'progress-step completed step-icon';
+        setpViews[step].textContent = '进行中';
+        setpViews[step].className = 'progress-step in-progress step-icon';
     }
-  });
-
-  // 更新进度状态
-  ipcRenderer.on('update-progress', (event, { stage, status, percentage }) => {
-    // 将Python后端发送的状态映射到UI状态
-    let uiStatus;
-    switch (status) {
-      case 'normal':
-      case 'success':
-        uiStatus = 'success';
-        break;
-      case 'error':
-      case 'fail':
-        uiStatus = 'error';
-        break;
-      case 'pending':
-      case 'running':
-        uiStatus = 'in-progress';
-        break;
-      default:
-        uiStatus = 'waiting';
+  }
+  // 更新进度UI
+  ipcRenderer.on('update-progress', (event, progress) => {
+    if (progress === '0') {
+      step = 0;
+    } else if (progress === '25') {
+      step = 1;
+    } else if (progress === '50') {
+      skipButton.style.display = 'block';
+      step = 2;
+    } else if (progress === '75') {
+      step = 3;
+    } else if (progress === '100') {
+      step = 4;
     }
-    
-    // 将Python后端发送的阶段映射到UI阶段
-    let uiStage;
-    switch (stage) {
-      case 'environment':
-        uiStage = 'environment';
-        break;
-      case 'static':
-        uiStage = 'static';
-        break;
-      case 'privacy':
-        uiStage = 'privacy';
-        break;
-      case 'report':
-        uiStage = 'report';
-        break;
-      default:
-        uiStage = stage;
-    }
-    
-    updateProgressUI(uiStage, uiStatus);
-    
-    // 添加进度日志
-    const stageText = getStageText(uiStage);
-    const statusText = getStatusText(uiStatus, uiStage);
-    
-    // 如果有百分比信息，添加到日志中
-    if (percentage !== undefined) {
-      addLogEntry(`${stageText}: ${statusText} (${percentage}%)`, uiStatus === 'error' ? 'error' : 'info');
-      
-      // 更新之前的步骤为已完成
-      if (uiStage === 'static') {
-        updateProgressUI('environment', 'success');
-      } else if (uiStage === 'privacy') {
-        updateProgressUI('environment', 'success');
-        updateProgressUI('static', 'success');
-      } else if (uiStage === 'report') {
-        updateProgressUI('environment', 'success');
-        updateProgressUI('static', 'success');
-        updateProgressUI('privacy', 'success');
-      }
-      
-      // 如果进度为100%，更新所有步骤为已完成
-      if (percentage === 100) {
-        updateProgressUI('environment', 'success');
-        updateProgressUI('static', 'success');
-        updateProgressUI('privacy', 'success');
-        updateProgressUI('report', 'success');
-        
-        // 添加完成日志
-        addLogEntry('检测完成', 'success');
-      }
-    } else {
-      addLogEntry(`${stageText}: ${statusText}`, uiStatus === 'error' ? 'error' : 'info');
-    }
+    update_step_ui();
   });
 
   // 接收检测日志
@@ -362,20 +432,133 @@ function initializeApp() {
 
   // 检测完成
   ipcRenderer.on('detection-complete', (event, { code }) => {
-    startButton.disabled = false;
-    startButton.textContent = '开始检测';
-    
+    enableAllButtons();
     if (code === 0) {
       addLogEntry('检测完成', 'success');
+      skipButton.style.display = 'none';
+    
     } else {
       addLogEntry(`检测异常结束，退出码: ${code}`, 'error');
+      setpViews[step].textContent = '失败';
+      setpViews[step].className = 'progress-step error step-icon';
     }
   });
 
+  // 接收选择设备日志
+  ipcRenderer.on('select-devices', (event, deviceData) => {
+    addLogEntry(deviceData);
+    deviceList.innerHTML = '';
+    deviceData['device_info'].forEach(device => {
+      
+        const li = document.createElement('li');
+        li.className = 'device-item';
+        li.setAttribute('data-device-index', device.index);
+        li.innerHTML = `
+        <div class="input-group">
+          <input type="text" class="form-control" id="apkPath" placeholder="设备${device.index}：${device.id}  设备名称：${device.name}" readonly/>
+          <button class="btn btn-outline-secondary select-button" type="button" data-device-index="${device.index}">选择此设备</button>
+        </div>
+        `;
+      
+        deviceList.appendChild(li);
+    });
+    deviceList.addEventListener('click', (event) => {
+      addLogEntry("点击选择");
+      const selectButton = event.target.closest('.select-button');
+      if (selectButton) {
+          event.stopPropagation(); // 阻止事件冒泡
+          const deviceIndex = parseInt(selectButton.getAttribute('data-device-index'));
+          selectDevice(deviceIndex);
+      }
+    });
+    selectDeviceModal.show();
+  });
+  
+  // 选择设备
+  function selectDevice(index) {
+      addLogEntry('选择了设备:' + index);
+        // 关闭对话框
+      selectDeviceModal.hide();
+      fetch("http://localhost:5000/control?action=select_device&index=" + index, { method: "POST" })
+        .then(response => {
+          if (!response.ok) {
+            throw new Error(`HTTP error! Status: ${response.status}`);
+          }
+          return response.text().then(text => {
+            try {
+              return JSON.parse(text);
+            } catch (e) {
+              return { message: text };
+            }
+          });
+        })
+        .then(data => {
+          console.log(data);
+          addLogEntry('选择设备已执行', 'success');
+        })
+        .catch(error => {
+          console.error('选择设备失败:', error);
+          // 即使请求失败也显示成功信息，因为服务器可能不返回JSON
+          addLogEntry('选择设备失败:', error);
+        });
+  }
+
+    // 接收检测日志
+  ipcRenderer.on('parse-complete', (event, log) => {
+    // addLogEntry(log);
+    enableAllButtons();
+    printAllKeyValues(log);
+  });
+
+  function printAllKeyValues(obj, prefix = '', depth = 0) {
+    if (obj === null || obj === undefined) {
+        addLogEntry(`${prefix}: null`);
+        return;
+    }
+    
+    const type = typeof obj;
+    
+    // 如果是基本数据类型或null
+    if (type !== 'object') {
+        if (prefix.trim() === '') {
+            addLogEntry(`    ${obj}`);
+        } else {
+            addLogEntry(`${prefix}:${obj}`);
+        }
+        return;
+    }
+    
+    // 如果是数组
+    if (Array.isArray(obj)) {
+        addLogEntry(`${prefix}`);
+        obj.forEach((item, index) => {
+            printAllKeyValues(item, '    ', depth + 1);
+        });
+        return;
+    }
+    
+    // 如果是对象
+    if (prefix === '基础信息') {
+      addLogEntry(prefix, 'info');
+    } else if (prefix === '警告信息') {
+      addLogEntry(prefix, 'warning');
+    } else if (prefix === '错误信息') {
+      addLogEntry(prefix, 'error');
+    } else {
+      addLogEntry(`${prefix === '' ? '' : prefix}`);
+    }
+    
+    
+    Object.entries(obj).forEach(([key, value]) => {
+        const newPrefix = prefix === '' ? key : `${key}`;
+        printAllKeyValues(value === '' ? '无数据' : value, newPrefix, depth + 1);
+    });
+    
+  }
+
   // 显示成功对话框
   ipcRenderer.on('show-success-dialog', () => {
-    addLogEntry('检测成功完成', 'success');
-    
+    // resetProgress();
     // 如果有报告路径，显示报告对话框
     if (currentReportPath) {
       reportPathElement.textContent = currentReportPath;
@@ -384,16 +567,6 @@ function initializeApp() {
       // 否则显示一个通用的成功消息
       alert('检测已成功完成！');
     }
-  });
-
-  // 报告准备就绪
-  ipcRenderer.on('report-ready', (event, reportPath) => {
-    currentReportPath = reportPath;
-    reportPathElement.textContent = reportPath;
-    
-    setTimeout(() => {
-      reportModal.show();
-    }, 1000);
   });
 
   // 打开报告按钮点击事件
@@ -423,7 +596,6 @@ function initializeApp() {
   // APK信息查看 - 查看按钮点击事件
   apkInfoViewButton.addEventListener('click', async () => {
     const apkPath = apkInfoPathInput.value;
-    
     // 检查APK文件是否已选择
     if (!apkPath) {
       alert('请先选择APK文件');
@@ -434,100 +606,7 @@ function initializeApp() {
     // 显示加载状态
     apkInfoContent.innerHTML = '<div class="text-center"><div class="spinner-border" role="status"><span class="visually-hidden">加载中...</span></div><p class="mt-2">正在分析APK文件，请稍候...</p></div>';
     
-    try {
-      // 调用主进程获取APK信息
-      const result = await ipcRenderer.invoke('get-apk-info', apkPath);
-      
-      if (result.success) {
-        // 格式化并显示APK信息
-        let infoHtml = '<div class="apk-info-container">';
-        
-        // 添加基本信息
-        infoHtml += '<h4>基本信息</h4>';
-        infoHtml += '<table class="table table-striped">';
-        infoHtml += `<tr><td>应用名称</td><td>${result.info.appName || '未知'}</td></tr>`;
-        infoHtml += `<tr><td>包名</td><td>${result.info.packageName || '未知'}</td></tr>`;
-        infoHtml += `<tr><td>版本名</td><td>${result.info.versionName || '未知'}</td></tr>`;
-        infoHtml += `<tr><td>版本号</td><td>${result.info.versionCode || '未知'}</td></tr>`;
-        infoHtml += `<tr><td>SDK版本</td><td>最小: ${result.info.minSdkVersion || '未知'}, 目标: ${result.info.targetSdkVersion || '未知'}</td></tr>`;
-        infoHtml += '</table>';
-        
-        // 添加权限信息
-        if (result.info.permissions && result.info.permissions.length > 0) {
-          infoHtml += '<h4>权限列表</h4>';
-          infoHtml += '<div class="permission-list">';
-          infoHtml += '<ul class="list-group">';
-          result.info.permissions.forEach(permission => {
-            infoHtml += `<li class="list-group-item">${permission}</li>`;
-          });
-          infoHtml += '</ul>';
-          infoHtml += '</div>';
-        }
-        
-        // 添加组件信息
-        if (result.info.components) {
-          // 活动
-          if (result.info.components.activities && result.info.components.activities.length > 0) {
-            infoHtml += '<h4>Activities</h4>';
-            infoHtml += '<div class="component-list">';
-            infoHtml += '<ul class="list-group">';
-            result.info.components.activities.forEach(activity => {
-              infoHtml += `<li class="list-group-item">${activity}</li>`;
-            });
-            infoHtml += '</ul>';
-            infoHtml += '</div>';
-          }
-          
-          // 服务
-          if (result.info.components.services && result.info.components.services.length > 0) {
-            infoHtml += '<h4>Services</h4>';
-            infoHtml += '<div class="component-list">';
-            infoHtml += '<ul class="list-group">';
-            result.info.components.services.forEach(service => {
-              infoHtml += `<li class="list-group-item">${service}</li>`;
-            });
-            infoHtml += '</ul>';
-            infoHtml += '</div>';
-          }
-          
-          // 广播接收器
-          if (result.info.components.receivers && result.info.components.receivers.length > 0) {
-            infoHtml += '<h4>Broadcast Receivers</h4>';
-            infoHtml += '<div class="component-list">';
-            infoHtml += '<ul class="list-group">';
-            result.info.components.receivers.forEach(receiver => {
-              infoHtml += `<li class="list-group-item">${receiver}</li>`;
-            });
-            infoHtml += '</ul>';
-            infoHtml += '</div>';
-          }
-          
-          // 内容提供者
-          if (result.info.components.providers && result.info.components.providers.length > 0) {
-            infoHtml += '<h4>Content Providers</h4>';
-            infoHtml += '<div class="component-list">';
-            infoHtml += '<ul class="list-group">';
-            result.info.components.providers.forEach(provider => {
-              infoHtml += `<li class="list-group-item">${provider}</li>`;
-            });
-            infoHtml += '</ul>';
-            infoHtml += '</div>';
-          }
-        }
-        
-        infoHtml += '</div>';
-        apkInfoContent.innerHTML = infoHtml;
-        
-        addLogEntry('APK信息获取成功', 'success');
-      } else {
-        apkInfoContent.innerHTML = `<div class="alert alert-danger" role="alert">获取APK信息失败: ${result.message}</div>`;
-        addLogEntry(`获取APK信息失败: ${result.message}`, 'error');
-      }
-    } catch (error) {
-      console.error('获取APK信息出错:', error);
-      apkInfoContent.innerHTML = `<div class="alert alert-danger" role="alert">获取APK信息出错: ${error.message}</div>`;
-      addLogEntry(`获取APK信息出错: ${error.message}`, 'error');
-    }
+   
   });
 
   document.getElementById('menuApkExtract').addEventListener('click', () => {
@@ -546,19 +625,11 @@ function initializeApp() {
     settingsModal.show();
   });
 
-  // 浏览adb文件
-  browseAdbButton.addEventListener('click', async () => {
-    const path = await ipcRenderer.invoke('select-file', '选择adb文件', [{ name: 'Executable Files', extensions: ['exe'] }]);
-    if (path) {
-      adbPathInput.value = path;
-    }
-  });
-
-  // 浏览frida-server文件夹
-  browseFridaButton.addEventListener('click', async () => {
+  // 配置资源路径
+  browseResourceButton.addEventListener('click', async () => {
     const path = await ipcRenderer.invoke('select-directory', '选择frida-server所在文件夹');
     if (path) {
-      fridaServerPathInput.value = path;
+      resourcePath.value = path;
     }
   });
 
@@ -577,11 +648,22 @@ function initializeApp() {
       jsScriptPathInput.value = path;
     }
   });
+  // 清空js配置
+  clearJsScriptButton.addEventListener('click', async () => {
+    jsScriptPathInput.value = ''
+    const settings = {
+      adb_path: resourcePath.value + '\\adb.exe',
+      frida_dir: resourcePath.value,      
+      output_dir: reportOutputPathInput.value,
+      jsScriptPath: ''
+    };
+    ipcRenderer.invoke('save-settings', settings);
+  });
 
   // 保存设置
   saveSettingsButton.addEventListener('click', async () => {
-    const adbPath = adbPathInput.value;
-    const fridaServerPath = fridaServerPathInput.value;
+    const adbPath = resourcePath.value + '\\adb.exe';
+    const fridaServerDir = resourcePath.value;
     const reportOutputPath = reportOutputPathInput.value;
     const jsScriptPath = jsScriptPathInput.value;
     
@@ -591,7 +673,7 @@ function initializeApp() {
       return;
     }
     
-    if (!fridaServerPath) {
+    if (!fridaServerDir) {
       addLogEntry('请选择frida-server所在文件夹', 'error');
       return;
     }
@@ -604,9 +686,9 @@ function initializeApp() {
     // 保存设置
     const settings = {
       adb_path: adbPath,
-      frida_dir: fridaServerPath,
+      frida_dir: fridaServerDir,
       output_dir: reportOutputPath,
-      jsScriptPath
+      jsScriptPath: jsScriptPath
     };
     
     const result = await ipcRenderer.invoke('save-settings', settings);
@@ -619,13 +701,17 @@ function initializeApp() {
     }
   });
 
-  // 打开文件位置按钮点击事件
+  // 打开文件位置按钮点击事件（打开设置中的报告输出目录）
   openFolderButton.addEventListener('click', async () => {
-    if (apkPathInput.value) {
-      const folderPath = apkPathInput.value.substring(0, apkPathInput.value.lastIndexOf('\\'));
-      await ipcRenderer.invoke('open-report', folderPath);
+    // 加载设置获取报告输出目录
+    const settings = await ipcRenderer.invoke('load-settings');
+    
+    if (settings && settings.output_dir) {
+      await ipcRenderer.invoke('open-report', settings.output_dir);
     } else {
-      addLogEntry('请先选择APK文件', 'warning');
+      addLogEntry('报告输出目录未设置，请先在设置中配置', 'warning');
+      // 显示设置弹框
+      settingsModal.show();
     }
   });
 
@@ -634,13 +720,13 @@ function initializeApp() {
     addLogEntry('Copyright © 2025', 'info');
   });
 
+
   // 加载设置
   async function loadSettings() {
     const settings = await ipcRenderer.invoke('load-settings');
     
     if (settings) {
-      adbPathInput.value = settings.adb_path || '';
-      fridaServerPathInput.value = settings.frida_dir || '';
+      resourcePath.value = settings.resource_dir || '';
       reportOutputPathInput.value = settings.output_dir || '';
       jsScriptPathInput.value = settings.jsScriptPath || '';
     }
@@ -650,108 +736,34 @@ function initializeApp() {
   function addLogEntry(message, type = '') {
     const entry = document.createElement('div');
     entry.className = `log-entry ${type}`;
-    entry.textContent = `[${new Date().toLocaleTimeString()}] ${message}`;
+    entry.textContent = message;
     logContent.appendChild(entry);
     
     // 确保滚动条滚动到底部，使用setTimeout确保在DOM更新后执行
     setTimeout(() => {
-      logContent.scrollTop = logContent.scrollHeight;
-    }, 0);
+      logContent.scrollTo({
+        top: element.scrollHeight,
+        behavior: 'smooth'
+      });
+    }, 10);
   }
 
   function clearLog() {
+    addLogEntry('清除日志')
     logContent.innerHTML = '';
   }
 
   function resetProgress() {
     // 重置所有步骤为等待状态
-    [environmentStep, staticStep, privacyStep, reportStep].forEach(step => {
-      step.className = 'progress-step waiting';
+    [environmentStatus, staticStatus, privacyStatus, reportStatus].forEach(step => {
+      step.textContent = '等待中';
+      step.className = 'progress-step waiting step-icon';
     });
-    
-    // 重置所有状态文本
-    environmentStatus.textContent = '等待中';
-    staticStatus.textContent = '等待中';
-    privacyStatus.textContent = '等待中';
-    reportStatus.textContent = '等待中';
-  }
 
-  function updateProgressUI(stage, status) {
-    let stepElement, statusElement;
-    
-    switch (stage) {
-      case 'environment':
-        stepElement = environmentStep;
-        statusElement = environmentStatus;
-        break;
-      case 'static':
-        stepElement = staticStep;
-        statusElement = staticStatus;
-        break;
-      case 'privacy':
-        stepElement = privacyStep;
-        statusElement = privacyStatus;
-        break;
-      case 'report':
-        stepElement = reportStep;
-        statusElement = reportStatus;
-        break;
-      default:
-        return;
-    }
-    
-    // 更新步骤状态
-    stepElement.className = 'progress-step';
-    
-    switch (status) {
-      case 'pending':
-        stepElement.classList.add('in-progress');
-        statusElement.textContent = '进行中';
-        break;
-      case 'success':
-        stepElement.classList.add('completed');
-        statusElement.textContent = stage === 'environment' ? '正常' : '完成';
-        break;
-      case 'error':
-        stepElement.classList.add('error');
-        statusElement.textContent = stage === 'environment' ? '异常' : '失败';
-        break;
-      default:
-        stepElement.classList.add('waiting');
-        statusElement.textContent = '等待中';
-    }
   }
+}
 
-  // 获取阶段文本
-  function getStageText(stage) {
-    switch (stage) {
-      case 'environment':
-        return '环境检测';
-      case 'static':
-        return '静态分析';
-      case 'privacy':
-        return '隐私检测';
-      case 'report':
-        return '生成报告';
-      default:
-        return stage;
-    }
-  }
-
-  // 获取状态文本
-  function getStatusText(status, stage) {
-    if (status === 'success') {
-      return stage === 'environment' ? '正常' : '完成';
-    } else if (status === 'error') {
-      return stage === 'environment' ? '异常' : '失败';
-    } else if (status === 'in-progress') {
-      return '进行中';
-    } else {
-      return '等待中';
-    }
-  }
-
-  // 创建APK信息查看模态框
+// 创建APK信息查看模态框
   function createApkInfoModal() {
     // 检查是否已存在模态框
     if (document.getElementById('apkInfoModal')) {
@@ -798,4 +810,43 @@ function initializeApp() {
     modalContainer.innerHTML = modalHtml;
     document.body.appendChild(modalContainer.firstElementChild);
   }
-}
+     
+  // 创建动态调试模态框
+  function createDynamicDebugModal() {
+    // 检查是否已存在模态框
+    if (document.getElementById('dynamicDebugModal')) {
+      return;
+    }
+
+    // 创建模态框HTML
+    const dynamicDebugHtml = `
+      <div class="modal fade" id="dynamicDebugModal" tabindex="-1" aria-labelledby="apkInfoModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-lg modal-dialog-scrollable">
+          <div class="modal-content">
+            <div class="modal-header">
+              <h5 class="modal-title" id="apkInfoModalLabel">动态调试</h5>
+              <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+              <div class="mb-3 row">
+                <div class="col">
+                  <div class="input-group">
+                    <input type="text" class="form-control" id="jsFilePath" placeholder="选择JS脚本文件..." readonly>
+                    <button class="btn btn-outline-secondary" type="button" id="jsFileBrowseButton">选择文件</button>
+                  </div>
+                </div>
+              </div>
+             
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-primary" id="startDynamicDebug">开始动态调试</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    // 将模态框添加到DOM
+    const modalContainer = document.createElement('div');
+    modalContainer.innerHTML = dynamicDebugHtml;
+    document.body.appendChild(modalContainer.firstElementChild);
+  }
