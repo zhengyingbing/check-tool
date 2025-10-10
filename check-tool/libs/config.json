@@ -1,6 +1,7 @@
 {
-  "adb_path": "C:\\Users\\zheng\\Desktop\\check-tool\\tools/adb.exe",
+  "adb_path": "C:\\Users\\zheng\\Desktop\\check-tool\\tools\\adb.exe",
+  "apktool": "C:\\Users\\zheng\\Desktop\\check-tool\\tools\\apktool.jar",
   "frida_dir": "C:\\Users\\zheng\\Desktop\\check-tool\\tools",
   "output_dir": "C:\\Users\\zheng\\Desktop\\check-tool\\output",
-  "jsScriptPath": ""
+  "script_path": ""
 }

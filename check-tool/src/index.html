@@ -104,6 +104,47 @@
     </div>
 </div>
 
+<!-- 签名弹框 -->
+<div class="modal fade" id="signModal" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header bg-primary text-white">
+                <h5 class="modal-title">APK签名</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+                <form id="signForm">
+                    <div class="mb-3">
+                        <label for="keystorePath" class="form-label">签名文件</label>
+                        <div class="input-group">
+                            <input type="text" class="form-control" id="keystorePath"
+                                   placeholder="请选择签名文件" readonly>
+                            <button class="btn btn-outline-secondary" type="button" id="browseKeystoreButton">浏览...</button>
+                        </div>
+                        <div class="form-text">可选</div>
+                    </div>
+                    <div class="mb-3">
+                        <label for="ksPassInput" class="form-label">keystore密码</label>
+                        <input type="text" class="form-control" id="ksPassInput" placeholder="请输入密码">
+                    </div>
+                    <div class="mb-3">
+                        <label for="aliasInput" class="form-label">别名</label>
+                        <input type="text" class="form-control" id="aliasInput" placeholder="请输入别名">
+                    </div>
+                    <div class="mb-3">
+                        <label for="keyPassInput" class="form-label">别名密码</label>
+                        <input type="text" class="form-control" id="keyPassInput" placeholder="请输别名密码">
+                    </div>
+                </form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" id="signButton">签名</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- 设置弹框 -->
 <div class="modal fade" id="settingsModal" tabindex="-1">
     <div class="modal-dialog">

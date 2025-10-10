@@ -9,7 +9,6 @@ function initializeApp() {
 
     createDynamicDebugModal()
 
-
     // DOM元素
     const apkPathInput = document.getElementById('apkPathInput');
     const proxyIpInput = document.getElementById('proxyIpInput');
@@ -50,6 +49,15 @@ function initializeApp() {
     const jsFilePathInput = document.getElementById('jsFilePathInput');
     const startDynamicDebug = document.getElementById('startDynamicDebug');
     const stopDebugButton = document.getElementById('stopDebugButton');
+
+    // 重签名相关元素
+    const signModal = new bootstrap.Modal(document.getElementById('signModal'));
+    const keystorePath = document.getElementById('keystorePath');
+    const browseKeystoreButton = document.getElementById('browseKeystoreButton');
+    const ksPassInput = document.getElementById('ksPassInput');
+    const aliasInput = document.getElementById('aliasInput');
+    const keyPassInput = document.getElementById('keyPassInput');
+    const signButton = document.getElementById('signButton');
 
     // 设置相关元素
     const settingsModal = new bootstrap.Modal(document.getElementById('settingsModal'));
@@ -512,6 +520,35 @@ function initializeApp() {
         }
     });
 
+    // 重新签名
+    signButton.addEventListener('click', async () => {
+        const keystore = keystorePath.value.trim();
+        const ksPass = ksPassInput.value.trim();
+        const alias = aliasInput.value.trim();
+        const keyPass = keyPassInput.value.trim();
+        if (!keystore || !ksPass || !alias || !keyPass) {
+            addLogEntry('请先完善签名信息', 'error');
+            return;
+        }
+        signModal.hide();
+        addLogEntry('签名中，请耐心等待结果...', 'info');
+        const settings = await ipcRenderer.invoke('load-settings');
+        const result = await ipcRenderer.invoke('resign-apk', {
+            apk_path: apkPathInput.value,
+            apktool: settings.apktool,
+            res_dir: settings.frida_dir,
+            output_dir: settings.output_dir,
+            keystore: keystore,
+            ksPass: ksPass,
+            alias: alias,
+            keyPass: keyPass,
+        });
+        if (result.success) {
+            addLogEntry('签名成功！', 'success');
+        } else {
+            addLogEntry(`签名失败：${result.message}`, 'error');
+        }
+    })
 
     // TODO 菜单按钮
     // 快速截图
@@ -531,14 +568,51 @@ function initializeApp() {
         });
     })
     // 反编译
-    document.getElementById('menuApkExtract').addEventListener('click', () => {
+    document.getElementById('menuApkExtract').addEventListener('click', async () => {
         clearLog();
-        addLogEntry('APK解包功能尚未实现', 'warning');
+        const apkPath = apkPathInput.value;
+
+        // 检查APK文件是否已选择
+        if (!apkPath) {
+            alert('请先选择APK文件');
+            return;
+        }
+        // 加载配置文件
+        const settings = await ipcRenderer.invoke('load-settings');
+        if (!settings || !settings.adb_path || !settings.output_dir) {
+            alert('请先配置adb文件路径和报告输出路径');
+            addLogEntry('请先配置adb文件路径、frida框架路径和报告输出路径', 'error');
+            settingsModal.show();
+            return;
+        }
+        addLogEntry('反编译中，请耐心等待...', 'info');
+        const result = await ipcRenderer.invoke('rebuild-apk', {
+            apk_path: apkPath,apktool: settings.apktool, output_dir: settings.output_dir});
+        if (result.success) {
+            addLogEntry('反编译成功！', 'success');
+        } else {
+            addLogEntry(`反编译失败：${result.message}`, 'error');
+        }
     });
-    // 重新签名
-    document.getElementById('menuApkSign').addEventListener('click', () => {
+    // 打开签名窗口
+    document.getElementById('menuApkSign').addEventListener('click', async () => {
         clearLog();
-        addLogEntry('APK签名功能尚未实现', 'warning');
+        const apkPath = apkPathInput.value;
+
+        // 检查APK文件是否已选择
+        if (!apkPath) {
+            alert('请先选择APK文件');
+            return;
+        }
+        // 加载配置文件
+        const settings = await ipcRenderer.invoke('load-settings');
+        if (!settings || !settings.adb_path || !settings.output_dir) {
+            alert('请先配置adb文件路径和报告输出路径');
+            addLogEntry('请先配置adb文件路径、frida框架路径和报告输出路径', 'error');
+            settingsModal.show();
+            return;
+        }
+        signModal.show();
     });
     // 改版本号
     document.getElementById('menuUpdateVersion').addEventListener('click', () => {
@@ -546,9 +620,14 @@ function initializeApp() {
         addLogEntry('APK改版本号功能尚未实现', 'warning');
     });
     // 设置菜单点击事件
-    document.getElementById('menuSettings').addEventListener('click', () => {
-        // 加载现有配置
-        loadSettings();
+    document.getElementById('menuSettings').addEventListener('click', async () => {
+        // 加载配置文件
+        const settings = await ipcRenderer.invoke('load-settings');
+        if (settings) {
+            resourceDirInput.value = settings.frida_dir || '';
+            outputInputInput.value = settings.output_dir || '';
+            jsScriptPathInput.value = settings.script_path || '';
+        }
         // 显示设置弹框
         settingsModal.show();
     });
@@ -564,6 +643,16 @@ function initializeApp() {
         const path = await ipcRenderer.invoke('select-directory', '选择frida-server所在文件夹');
         if (path) {
             resourceDirInput.value = path;
+        }
+    });
+    // apk签名 - 选择签名文件
+    browseKeystoreButton.addEventListener('click', async () => {
+        const path = await ipcRenderer.invoke('select-file', '选择keystore签名文件', [{
+            name: 'Keystore Files',
+            extensions: ['keystore']
+        }]);
+        if (path) {
+            keystorePath.value = path;
         }
     });
 
@@ -590,6 +679,7 @@ function initializeApp() {
         jsScriptPathInput.value = ''
         const settings = {
             adb_path: resourceDirInput.value + '\\adb.exe',
+            apktool: resourceDirInput.value + '\\apktool.jar',
             frida_dir: resourceDirInput.value,
             output_dir: outputInputInput.value,
             jsScriptPath: ''
@@ -600,6 +690,7 @@ function initializeApp() {
     // 设置 - 保存
     saveSettingsButton.addEventListener('click', async () => {
         const adbPath = resourceDirInput.value + '\\adb.exe';
+        const apktool = resourceDirInput.value + '\\apktool.jar';
         const fridaServerDir = resourceDirInput.value;
         const outputInput = outputInputInput.value;
         const jsScriptPath = jsScriptPathInput.value;
@@ -622,6 +713,7 @@ function initializeApp() {
 
         const settings = {
             adb_path: adbPath,
+            apktool: apktool,
             frida_dir: fridaServerDir,
             output_dir: outputInput,
             script_path: jsScriptPath
@@ -636,17 +728,6 @@ function initializeApp() {
             addLogEntry(`保存设置失败: ${result.message}`, 'error');
         }
     });
-
-    // 加载设置
-    async function loadSettings() {
-        // 加载配置文件
-        const settings = await ipcRenderer.invoke('load-settings');
-        if (settings) {
-            resourceDirInput.value = settings.frida_dir || '';
-            outputInputInput.value = settings.output_dir || '';
-            jsScriptPathInput.value = settings.script_path || '';
-        }
-    }
 
     // 日志函数
     function addLogEntry(message, type = '') {

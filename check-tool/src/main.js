@@ -2,8 +2,10 @@ const {app, BrowserWindow, ipcMain, dialog, shell} = require('electron');
 const path = require('path');
 const {spawn} = require('child_process');
 const {exec} = require('child_process');
+const { execSync } = require('child_process');
 const fs = require('fs');
 const log = require('electron-log');
+const JSZip = require('jszip');
 
 // 配置 electron-log
 log.transports.file.encoding = 'utf8';
@@ -68,6 +70,131 @@ ipcMain.handle('select-js', async () => {
     }
     return null;
 });
+
+
+// 反编译
+ipcMain.handle('rebuild-apk', async (event, {apk_path: apkPath, apktool: apktool, output_dir: outputDir}) => {
+    log.error('apkPath:', apkPath);
+    if (!apkPath) {
+        return {success: false, message: '请选择APK文件'};
+    }
+    const match = apkPath.match(/\\([^\\]+)\.\w+$/);
+    const outDir =  match ? match[1] + 'Dir' : 'Dir';
+    try {
+        // 构建命令行参数
+        const args = [
+            'java -jar',apktool, 'd',apkPath,'--only-main-classes -f -o', path.join(outputDir, outDir)
+        ];
+        const cmdStr = args.join(' ')
+        log.info('execute decompile:', cmdStr);
+
+        // 执行检测工具
+        exec(cmdStr,  (error, stdout, stderr) => {
+            if (stderr) {
+                mainWindow.webContents.send('detection-log', '反编译失败...');
+            } else {
+                mainWindow.webContents.send('detection-log', '反编译成功！');
+            }
+        });
+
+    } catch (error) {
+        log.error('APK反编译失败:', error);
+        return {success: false, message: error.message};
+    }
+});
+
+// 重新签名
+ipcMain.handle('resign-apk', async (event, {
+    apk_path: apkPath, apktool: apktool, res_dir: res_dir, output_dir: outputDir, keystore: keystore,
+    ksPass: ksPass, alias: alias, keyPass: keyPass,}) => {
+    if (!apkPath) {
+        return {success: false, message: '请选择APK文件'};
+    }
+    const data = fs.readFileSync(apkPath);
+    const zip = new JSZip();
+    const apk = await zip.loadAsync(data);
+    apk.forEach((relativePath, file) => {
+        if (relativePath.startsWith('META-INF/')) {
+            apk.remove(relativePath);
+        }
+    })
+    // 关键：保持原有压缩设置
+    apk.forEach((relativePath, file) => {
+        if (file.options.compression !== 'STORE') {
+            // 对于已压缩的文件，保持DEFLATE压缩
+            file.options.compression = 'DEFLATE';
+            file.options.compressionOptions = {
+                level: 9 // 最高压缩级别
+            };
+        }
+    });
+
+    const content = await apk.generateAsync({
+        type: 'nodebuffer',
+        compression: 'DEFLATE',
+        compressionOptions: {
+            level: 9 // 最高压缩级别
+        },
+        platform: 'UNIX', // 保持文件属性
+        comment: ''});
+
+    const tempDir = path.join(outputDir, 'temp');
+    if (fs.existsSync(tempDir)) {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+    fs.mkdirSync(tempDir);
+
+    const match = apkPath.match(/\\([^\\]+)\.\w+$/);
+    const fileName =  match ? match[1] : '';
+    const unsignedApk = path.join(tempDir, fileName + '_unsigned.apk');
+    fs.writeFileSync(unsignedApk, content);
+
+    const signedApk = path.join(tempDir, fileName + '_signed.apk');
+    const alignedApk = path.join(outputDir, fileName + '_aligned.apk');
+    const apksigner = path.join(res_dir, 'apksigner.jar');
+    const zipalign = path.join(res_dir, 'zipalign.exe');
+
+    try {
+        const signCmdStr = 'java -jar ' + apksigner + ' sign --v1-signing-enabled true --v2-signing-enabled true ' +
+            '--v3-signing-enabled false --v4-signing-enabled false --ks ' + keystore + ' --ks-key-alias ' + alias +
+            ' --ks-pass pass:' + ksPass + ' --key-pass pass:' + keyPass + ' -out ' + signedApk + ' ' + unsignedApk
+        log.info('execute sign:', signCmdStr);
+        const result = execSync(signCmdStr, { encoding: 'utf8' });
+        log.info('execute sign result:', result);
+        if (!result) {
+            const zipalignCmdStr = zipalign + ' -f 4 ' + signedApk + ' ' + alignedApk
+            log.info('execute zipalign:', zipalignCmdStr);
+            const result = execSync(zipalignCmdStr, { encoding: 'utf8' })
+            log.info('execute result:', result);
+            if (!result) {
+                fs.rmSync(tempDir, { recursive: true, force: true });
+                return {success: true, message: 'APK重签名成功'};
+            }
+        } else if (result.includes('does not contain a key')) {
+            return {success: false, message: '别名错误'};
+        } else if (result.includes('Password verification failed')) {
+            return {success: false, message: '密码错误'};
+        } else if (result.includes('Failed to obtain key')) {
+            return {success: false, message: '别名密码错误'};
+        } else {
+            return {success: false, message: result};
+        }
+    } catch (error) {
+        log.error('APK反编译失败:', error.message);
+        if (error.message.includes('does not contain a key')) {
+            return {success: false, message: '别名错误'};
+        } else if (error.message.includes('Password verification failed')) {
+            return {success: false, message: '密码错误'};
+        } else if (error.message.includes('Failed to obtain key')) {
+            return {success: false, message: '别名密码错误'};
+        } else {
+            return {success: false, message: error.message};
+        }
+    }
+
+
+});
+
 
 // 执行APK检测
 ipcMain.handle('check_privacy', async (event, {
