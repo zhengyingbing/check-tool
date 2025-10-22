@@ -1,4 +1,7 @@
 const {ipcRenderer} = require('electron');
+const path = require("path");
+const fs = require("fs");
+const log = require("electron-log");
 
 // 等待DOM完全加载后再执行
 document.addEventListener('DOMContentLoaded', () => {
@@ -9,7 +12,7 @@ function initializeApp() {
 
     createDynamicDebugModal()
 
-    // DOM元素
+    // 主界面
     const apkPathInput = document.getElementById('apkPathInput');
     const proxyIpInput = document.getElementById('proxyIpInput');
     const proxyPortInput = document.getElementById('proxyPortInput');
@@ -50,14 +53,41 @@ function initializeApp() {
     const startDynamicDebug = document.getElementById('startDynamicDebug');
     const stopDebugButton = document.getElementById('stopDebugButton');
 
-    // 重签名相关元素
-    const signModal = new bootstrap.Modal(document.getElementById('signModal'));
+    // 重新签名
+    const resignModal = new bootstrap.Modal(document.getElementById('resignModal'));
+    const keystoreContainer = document.getElementById('keystoreContainer');
+    const keystoreListView = document.getElementById('keystoreListView');
+    const startSignButton = document.getElementById('startSignButton');
+
+
+
+    // 签名管理
+    const keystoreModal = new bootstrap.Modal(document.getElementById('keystoreModal'));
+    const emptyState = document.getElementById('emptyState');
+    const listContainer = document.getElementById('listContainer');
+    const dataListView = document.getElementById('dataListView');
+    const addKeystoreButton = document.getElementById('addKeystoreButton');
+
+    // 添加签名
+    const addKeyStoreModalOptions = {
+        backdrop: 'static',    // 点击背景不关闭
+        keyboard: false,     // 按ESC不关闭
+        focus: true
+    };
+    const addKeyStoreElement = document.getElementById('addKeyStoreModal');
+    const addKeyStoreModal = new bootstrap.Modal(addKeyStoreElement, addKeyStoreModalOptions);
     const keystorePath = document.getElementById('keystorePath');
     const browseKeystoreButton = document.getElementById('browseKeystoreButton');
+    const fileNameInput = document.getElementById('fileNameInput');
     const ksPassInput = document.getElementById('ksPassInput');
     const aliasInput = document.getElementById('aliasInput');
     const keyPassInput = document.getElementById('keyPassInput');
-    const signButton = document.getElementById('signButton');
+    const saveKeystoreButton = document.getElementById('saveKeystoreButton');
+
+    const deleteConfirmModal = new bootstrap.Modal(document.getElementById('deleteConfirmModal'));
+    const itemToDeleteName = document.getElementById('itemToDeleteName');
+    const confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
+
 
     // 设置相关元素
     const settingsModal = new bootstrap.Modal(document.getElementById('settingsModal'));
@@ -71,6 +101,11 @@ function initializeApp() {
     const saveSettingsButton = document.getElementById('saveSettingsButton');
 
     let currentReportPath = '';
+    // 签名文件列表
+    let keystoreList = [];
+    let currentKeystore = undefined;
+    // 待删除项
+    let pendingDeleteIndex = -1;
     skipButton.style.display = 'none';
     stopDebugButton.style.display = 'none';
     register_callback();
@@ -401,6 +436,32 @@ function initializeApp() {
         proxyModal.hide();
     });
 
+    // 重新签名
+    startSignButton.addEventListener('click', async () => {
+        if (currentKeystore === undefined) {
+            addLogEntry('请先选择签名文件！', 'success');
+            return;
+        }
+        addLogEntry('签名中，请耐心等待结果...', 'info');
+        resignModal.hide();
+        const settings = await ipcRenderer.invoke('load-settings');
+        const result = await ipcRenderer.invoke('resign-apk', {
+            apk_path: apkPathInput.value,
+            apktool: settings.apktool,
+            res_dir: settings.frida_dir,
+            output_dir: settings.output_dir,
+            keystore: currentKeystore.url,
+            ksPass: currentKeystore.ksPass,
+            alias: currentKeystore.alias,
+            keyPass: currentKeystore.keyPass,
+        });
+        if (result.success) {
+            addLogEntry('签名成功！', 'success');
+        } else {
+            addLogEntry(`签名失败：${result.message}`, 'error');
+        }
+    });
+
     // 点击完成检测
     skipButton.onclick = null; // 先清除原有事件
     skipButton.onclick = function () {
@@ -520,34 +581,51 @@ function initializeApp() {
         }
     });
 
-    // 重新签名
-    signButton.addEventListener('click', async () => {
-        const keystore = keystorePath.value.trim();
+    // 保存签名
+    saveKeystoreButton.addEventListener('click', async () => {
+        const keystoreName = fileNameInput.value.trim();
+        const filePath = keystorePath.value.trim();
         const ksPass = ksPassInput.value.trim();
         const alias = aliasInput.value.trim();
         const keyPass = keyPassInput.value.trim();
-        if (!keystore || !ksPass || !alias || !keyPass) {
+        if (!keystoreName || !filePath || !ksPass || !alias || !keyPass) {
             addLogEntry('请先完善签名信息', 'error');
             return;
         }
-        signModal.hide();
-        addLogEntry('签名中，请耐心等待结果...', 'info');
-        const settings = await ipcRenderer.invoke('load-settings');
-        const result = await ipcRenderer.invoke('resign-apk', {
-            apk_path: apkPathInput.value,
-            apktool: settings.apktool,
-            res_dir: settings.frida_dir,
-            output_dir: settings.output_dir,
-            keystore: keystore,
-            ksPass: ksPass,
-            alias: alias,
-            keyPass: keyPass,
-        });
-        if (result.success) {
-            addLogEntry('签名成功！', 'success');
-        } else {
-            addLogEntry(`签名失败：${result.message}`, 'error');
+        addKeyStoreModal.hide();
+
+        try {
+            const libsDir = path.join(process.cwd(), 'libs');
+            if (!fs.existsSync(libsDir)) {
+                fs.mkdirSync(libsDir);
+            }
+            const targetDir = path.join(process.cwd(), 'keystore');
+            if (!fs.existsSync(targetDir)) {
+                fs.mkdirSync(targetDir);
+            }
+            const fileName = filePath.split('\\').pop();
+            const targetFilePath = path.join(targetDir, fileName);
+
+            fs.copyFileSync(filePath, targetFilePath);
+
+            keystoreList.push({
+                name: keystoreName, url: targetFilePath, ksPass: ksPass, alias: alias, keyPass: keyPass
+            });
+            const configPath = path.join(libsDir, 'keystore_config.json');
+            const configData = {data: keystoreList, lastUpdate: new Date().toISOString()};
+            fs.writeFileSync(configPath, JSON.stringify(configData, null, 2), 'utf8');
+            log.info('签名文件设置已保存到:', configPath);
+            fileNameInput.value = ""
+            keystorePath.value = ""
+            ksPassInput.value = "";
+            aliasInput.value = ""
+            keyPassInput.value = "";
+            return {success: true};
+        } catch (error) {
+            log.error('保存设置失败:', error);
+            return {success: false, message: error.message};
         }
+
     })
 
     // TODO 菜单按钮
@@ -612,12 +690,80 @@ function initializeApp() {
             settingsModal.show();
             return;
         }
-        signModal.show();
+        const libsDir = path.join(process.cwd(), 'libs');
+        const configPath = path.join(libsDir, 'keystore_config.json');
+        addLogEntry(configPath, 'info');
+        if (fs.existsSync(configPath)) {
+            const data = fs.readFileSync(configPath, 'utf8');
+            keystoreList = JSON.parse(data).data;
+        }
+        keystoreListView.innerHTML = '';
+        if (keystoreList.length > 0) {
+            keystoreList.forEach((item, index) => {
+                const itemView = `
+                    <li class="list-group-item list-item d-flex justify-content-between align-items-center">
+                        <div class="item-name">${item.name}</div>
+                        <div class="action-buttons">
+                            <button class="btn btn-primary btn-sm keystore-select-btn" data-index="${index}" style="height: 36px;">
+                                <i class="fas fa-check-circle me-1"></i>选择
+                            </button>
+                        </div>
+                    </li>
+                `;
+                const modalContainer = document.createElement('div');
+                modalContainer.innerHTML = itemView;
+                const listItem = modalContainer.firstElementChild;
+                keystoreListView.appendChild(listItem);
+            });
+        }
+        resignModal.show();
     });
+    // 事件委托 - 只需要绑定一次
+    keystoreListView.addEventListener('click', function(event) {
+
+        // 检查点击的是否是选择按钮
+        if (event.target.classList.contains('keystore-select-btn') ||
+            event.target.closest('.keystore-select-btn')) {
+
+            const button = event.target.classList.contains('keystore-select-btn')
+                ? event.target
+                : event.target.closest('.keystore-select-btn');
+            const index = parseInt(button.getAttribute('data-index'));
+            // 重置所有项目UI
+            const allItems = keystoreListView.querySelectorAll('.list-group-item');
+            const allButtons = keystoreListView.querySelectorAll('.keystore-select-btn');
+            allItems.forEach(item => {
+                item.style.backgroundColor = ''; // 清除背景色
+                item.style.transition = '';
+            });
+            allButtons.forEach(item => {
+                item.classList.remove('btn-success');
+                item.classList.add('btn-primary');
+                item.innerHTML = '<i class="fas fa-check-circle me-1"></i>选择';
+            });
+            // 更新选中项目UI
+            button.classList.add('btn-success');
+            button.innerHTML = '<i class="fas fa-check-circle me-1"></i>已选择';
+            const item = button.closest('.list-group-item');
+            // 改变整个item的背景色
+            item.style.backgroundColor = '#f8f9fa'; // 浅灰色
+            // 可选：添加视觉反馈
+            item.style.transition = 'background-color 0.3s ease';
+            currentKeystore = keystoreList[index];
+        }
+    });
+
     // 改版本号
     document.getElementById('menuUpdateVersion').addEventListener('click', () => {
         clearLog();
         addLogEntry('APK改版本号功能尚未实现', 'warning');
+    });
+    // 签名文件管理
+    document.getElementById('menuKeystoreSettings').addEventListener('click', () => {
+        clearLog();
+        keystoreModal.show();
+        updateKeystoreList();
+
     });
     // 设置菜单点击事件
     document.getElementById('menuSettings').addEventListener('click', async () => {
@@ -805,6 +951,87 @@ function initializeApp() {
             printAllKeyValues(value === '' ? '无数据' : value, newPrefix, depth + 1);
         });
     }
+
+    // 更新签名管理界面
+    function updateKeystoreList() {
+        const libsDir = path.join(process.cwd(), 'libs');
+        const configPath = path.join(libsDir, 'keystore_config.json');
+
+        if (fs.existsSync(configPath)) {
+            addLogEntry(configPath, 'info');
+            const data = fs.readFileSync(configPath, 'utf8');
+            keystoreList = JSON.parse(data).data;
+        }
+        dataListView.innerHTML = '';
+        if (keystoreList.length === 0) {
+            addLogEntry("暂无数据", 'info');
+            emptyState.style.display = "block";
+            listContainer.style.display = "none";
+        } else {
+            emptyState.style.display = "none";
+            listContainer.style.display = "block";
+            keystoreList.forEach((item, index) => {
+                const itemView = `
+                    <li class="list-group-item list-item d-flex justify-content-between align-items-center">
+                        <div class="item-name">${item.name}</div>
+                        <div class="action-buttons">
+                            <button class="btn btn-danger btn-sm delete-btn keystore_delete_btn" data-index="${index}">
+                                <i class="fas fa-trash-alt me-1"></i>删除
+                            </button>
+                        </div>
+                    </li>
+                `;
+                const modalContainer = document.createElement('div');
+                modalContainer.innerHTML = itemView;
+                dataListView.appendChild(modalContainer.firstElementChild);
+            });
+
+
+        }
+    }
+    // 事件委托 - 只需要绑定一次
+    dataListView.addEventListener('click', function(event) {
+        // 检查点击的是否是选择按钮
+        if (event.target.classList.contains('keystore_delete_btn') ||
+            event.target.closest('.keystore_delete_btn')) {
+            const button = event.target.classList.contains('keystore_delete_btn')
+                ? event.target : event.target.closest('.keystore_delete_btn');
+            const index = parseInt(button.getAttribute('data-index'));
+            addLogEntry(`index = ${index}`, 'info');
+            showDeleteDialog(index);
+        }
+    });
+
+    // 显示删除签名弹框
+    function showDeleteDialog(index) {
+        addLogEntry(`01`, 'info');
+        // keystoreModal.hide();
+
+        deleteConfirmModal.show();
+        addLogEntry(keystoreList[index].name, 'info');
+        itemToDeleteName.textContent = keystoreList[index].name;
+        pendingDeleteIndex = index;
+    }
+
+    // 执行删除签名
+    confirmDeleteBtn.addEventListener('click', () => {
+        if (pendingDeleteIndex !== -1) {
+            deleteConfirmModal.hide();
+
+            const libsDir = path.join(process.cwd(), 'libs');
+            keystoreList.splice(pendingDeleteIndex, 1);
+            const configPath = path.join(libsDir, 'keystore_config.json');
+            const configData = {data: keystoreList, lastUpdate: new Date().toISOString()};
+            fs.writeFileSync(configPath, JSON.stringify(configData, null, 2), 'utf8');
+            pendingDeleteIndex = -1;
+            updateKeystoreList();
+        }
+    })
+    addKeystoreButton.addEventListener('click', () => {
+        keystoreModal.hide();
+        addKeyStoreModal.show();
+    })
+
 }
 
 // 创建动态调试模态框

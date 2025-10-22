@@ -95,6 +95,21 @@ body {
   color: #dc3545;
 }
 
+.empty-state img {
+    max-width: 200px;
+    margin-bottom: 15px;
+    opacity: 0.7;
+}
+.empty-icon {
+    font-size: 80px;
+    color: #ddd;
+    margin-bottom: 16px;
+}
+.list-group-item {
+    min-height: auto !important;
+    padding-top: 0.5rem !important;
+    padding-bottom: 0.5rem !important;
+}
 /* 日志容器样式 */
 .log-container {
   border: 1px solid #dee2e6;
